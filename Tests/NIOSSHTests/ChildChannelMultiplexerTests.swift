@@ -1276,6 +1276,54 @@ final class ChildChannelMultiplexerTests: XCTestCase {
         self.assertChannelClose(harness.flushedMessages.last, recipientChannel: 1)
     }
 
+    func testWeDontResizeTheWindowAfterLocalClosing() throws {
+        let harness = self.harnessForbiddingInboundChannels()
+        defer {
+            harness.finish()
+        }
+
+        var childChannel: Channel?
+        harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
+            childChannel = channel
+            return channel.setOption(ChannelOptions.autoRead, value: false)
+        }
+
+        guard let childChannel = childChannel else {
+            XCTFail("Did not create child channel")
+            return
+        }
+
+        // Activate channel.
+        let channelID = self.assertChannelOpen(harness.flushedMessages.first)
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(self.openConfirmation(originalChannelID: channelID!, peerChannelID: 1)))
+        XCTAssertEqual(harness.flushedMessages.count, 1)
+
+        // A buffer the size of the default window.
+        let buffer = ByteBuffer.bigBuffer
+
+        // We close locally the channel.
+        childChannel.close(promise: nil)
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+
+        // But, for some reason, we are still receiving data that requires a window adjustment.
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(
+            self.data(
+                peerChannelID: channelID!,
+                data: buffer.getSlice(at: buffer.readerIndex, length: 1)!
+            )
+        ))
+        XCTAssertNoThrow(try harness.multiplexer.receiveMessage(
+            self.data(
+                peerChannelID: channelID!,
+                data: buffer.getSlice(at: buffer.readerIndex, length: buffer.readableBytes - 2)!
+            )
+        ))
+
+        // This should not trigger outbound messages.
+        childChannel.read()
+        XCTAssertEqual(harness.flushedMessages.count, 2)
+    }
+
     func testRespectingMaxMessageSize() throws {
         let harness = self.harnessForbiddingInboundChannels()
         defer {
