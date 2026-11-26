@@ -102,6 +102,9 @@ final class SSHChildChannel {
     /// A promise from the user that will be fired when the channel goes active.
     private var userActivatePromise: EventLoopPromise<Channel>?
 
+    /// Why the channel closed, when an error closed it.
+    private var closeError: Error?
+
     internal convenience init(allocator: ByteBufferAllocator,
                               parent: Channel,
                               multiplexer: SSHChannelMultiplexer,
@@ -490,7 +493,7 @@ extension SSHChildChannel: Channel, ChannelCore {
             self.writePendingToMultiplexer()
         } else {
             // Already closed, just fail this promise.
-            self.closeFuture.cascadeFailure(to: userPromise)
+            userPromise?.fail(self.closeError ?? ChannelError.eof)
         }
     }
 
@@ -567,6 +570,7 @@ extension SSHChildChannel: Channel, ChannelCore {
             return
         }
         self.didClose = true
+        self.closeError = error
 
         self.deliverPendingReads()
         self.failPendingWrites(error: error)
@@ -591,7 +595,9 @@ extension SSHChildChannel: Channel, ChannelCore {
 
         self.eventLoop.execute {
             self.removeHandlers(pipeline: self.pipeline)
-            self.closePromise.fail(error)
+            // A channel's closeFuture never fails (see `Channel.closeFuture`);
+            // the error has reached errorCaught and any pending close promise.
+            self.closePromise.succeed(())
             self.multiplexer.childChannelErrored(channelID: self.state.localChannelIdentifier, expectClose: !self.state.isClosed)
         }
     }

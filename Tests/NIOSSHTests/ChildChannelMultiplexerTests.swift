@@ -542,7 +542,7 @@ final class ChildChannelMultiplexerTests: XCTestCase {
 
         var childChannel: Channel?
         var childPromise: EventLoopPromise<Void>?
-        var childCloseError: Error?
+        var childClosed = false
         harness.multiplexer.createChildChannel(channelType: .session) { channel, _ in
             childChannel = channel
             childPromise = channel.eventLoop.makePromise(of: Void.self)
@@ -554,12 +554,12 @@ final class ChildChannelMultiplexerTests: XCTestCase {
             return
         }
 
-        channel.closeFuture.whenFailure { error in childCloseError = error }
+        channel.closeFuture.whenSuccess { childClosed = true }
 
         // Channel doesn't go active yet.
         XCTAssertFalse(channel.isActive)
         XCTAssertTrue(channel.isWritable)
-        XCTAssertNil(childCloseError)
+        XCTAssertFalse(childClosed)
         XCTAssertEqual(harness.flushedMessages.count, 0)
 
         promise.fail(MultiplexerTestError.rejected)
@@ -568,7 +568,7 @@ final class ChildChannelMultiplexerTests: XCTestCase {
         harness.eventLoop.run()
         XCTAssertFalse(channel.isActive)
         XCTAssertTrue(channel.isWritable)
-        XCTAssertEqual(childCloseError as? MultiplexerTestError, .rejected)
+        XCTAssertTrue(childClosed)
         XCTAssertEqual(harness.flushedMessages.count, 0)
     }
 
@@ -1492,9 +1492,7 @@ final class ChildChannelMultiplexerTests: XCTestCase {
         XCTAssertEqual((childPromiseError as? NIOSSHError?)??.type, .tcpShutdown)
 
         harness.eventLoop.run()
-        XCTAssertThrowsError(try channel.closeFuture.wait()) { error in
-            XCTAssertEqual((error as? NIOSSHError)?.type, .tcpShutdown)
-        }
+        XCTAssertNoThrow(try channel.closeFuture.wait())
     }
 
     func testTCPCloseWhileAwaitingInitializer() throws {
